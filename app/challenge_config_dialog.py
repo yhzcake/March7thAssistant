@@ -12,6 +12,18 @@ from app.common.scroll_dialog import SplitFadeDialogMixin, available_host_size, 
 from app.components.ascii_spin_box import AsciiSpinBox
 from module.config import cfg
 from module.localization import tr, get_character_names
+from module.search.setting_text import technique_labels
+
+
+def _get_level_range(prefix, highest_level):
+    """读取关卡范围，兼容单元素旧配置；保存前不改动原配置。"""
+    default = [highest_level, highest_level]
+    levels = cfg.get_value(f"{prefix}_level", default)
+    if (not isinstance(levels, (list, tuple)) or len(levels) not in (1, 2)
+            or any(not isinstance(level, int) or isinstance(level, bool) for level in levels)):
+        return default
+    # 单元素表示仅挑战该关；边界与数字输入框一致，倒序范围仍交由保存校验。
+    return [max(1, min(level, highest_level)) for level in (levels[0], levels[-1])]
 
 
 class ChallengeConfigDialog(SplitFadeDialogMixin, MessageBox):
@@ -20,10 +32,7 @@ class ChallengeConfigDialog(SplitFadeDialogMixin, MessageBox):
         self.prefix = prefix
         self.highest_level = highest_level
         self.template = get_character_names()
-        self.techniques = {
-            -1: tr("秘技 / 开怪"), 0: tr("无操作"),
-            1: tr("秘技 1 次"), 2: tr("秘技 2 次"),
-        }
+        self.techniques = technique_labels()
         self.textLayout.removeWidget(self.contentLabel)
         self.contentLabel.hide()
         self.yesButton.setText(tr("保存"))
@@ -37,7 +46,7 @@ class ChallengeConfigDialog(SplitFadeDialogMixin, MessageBox):
         level_row.addStretch()
         self.first_level = AsciiSpinBox(content)
         self.last_level = AsciiSpinBox(content)
-        levels = cfg.get_value(f"{prefix}_level", [highest_level, highest_level])
+        levels = _get_level_range(prefix, highest_level)
         for box, value in zip((self.first_level, self.last_level), levels):
             box.setRange(1, highest_level)
             box.setValue(value)
@@ -190,7 +199,7 @@ class ChallengeConfigCard(SettingCard):
         self.refresh()
 
     def refresh(self):
-        first, last = cfg.get_value(f"{self.prefix}_level", [self.highest_level, self.highest_level])
+        first, last = _get_level_range(self.prefix, self.highest_level)
         description = f"{tr('关卡范围')} {first}–{last}"
         if self.prefix in ("purefiction", "forgottenhall", "apocalyptic"):
             mode = tr("星启模式") if cfg.get_value(f"{self.prefix}_stellar_enable", False) else tr("常规模式")
