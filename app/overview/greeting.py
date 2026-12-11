@@ -9,7 +9,8 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import BodyLabel, DropDownPushButton, FluentIcon as FIF, PrimaryPushButton, PushButton, \
     isDarkTheme, setCustomStyleSheet
 
-from app.common.mascot import Mascot, load_mascot
+from app.common.design_tokens import DARK, EVERNIGHT_RED, LIGHT
+from app.common.mascot import Mascot, load_mascot, mascot_path
 from app.components.image_crossfade import ImageCrossFade
 from module.localization import tr
 from module.overview.snapshot import PHASE_NAMES
@@ -20,6 +21,17 @@ from .widgets import PHASES, ChipButton, ElidedTitleLabel, LinkButton, PhaseProg
 
 MASCOT_HEIGHT = 172
 MASCOT_MAX_WIDTH = 236
+GREETING_MIN_HEIGHT = 188
+# 给最宽的打字姿势及其回弹留出位置。左侧布局、星轨均不随姿势变动。
+OVERVIEW_ART_WIDTH = 216
+OVERVIEW_ANCHOR_RIGHT = 102
+STANDING_HEIGHT = 232 / 1.5
+SEATED_HEIGHT = 243 / 1.5
+# （发顶所在行，鞋底中心占图宽的比例）。撑伞图的基准从可见伞尖算起。
+MARCH_LANDMARKS = {Mascot.FULL: (2, .55), Mascot.OK: (3, .49), Mascot.LOST: (2, .47),
+                   Mascot.WAVE: (3, .56), Mascot.TYPING: (3, .52), Mascot.DIZZY: (47, .48)}
+EVERNIGHT_LANDMARKS = {Mascot.FULL: (9, .54), Mascot.OK: (19, .45), Mascot.LOST: (19, .48),
+                       Mascot.WAVE: (89, .41), Mascot.TYPING: (20, .59)}
 # 点小人的形变和安卓端首页一致：70 毫秒压到底，再由弹簧弹回。
 SQUASH_WIDTH, SQUASH_HEIGHT = 0.14, 0.22
 PRESS_MS, BOUNCE_MS = 70, 660
@@ -29,10 +41,10 @@ SPRING_DAMPING, SPRING_STIFFNESS = 0.30, 700.0
 SPRING_DECAY = SPRING_DAMPING * math.sqrt(SPRING_STIFFNESS)
 SPRING_SPEED = math.sqrt(SPRING_STIFFNESS) * math.sqrt(1 - SPRING_DAMPING ** 2)
 STRETCH = math.exp(-math.pi * SPRING_DECAY / SPRING_SPEED)  # 第一次弹起的幅度，相对压到底
-LINK_ACTIONS = {"view_run", "view_result", "view_reason"}
-SECONDARY_ACTIONS = {"choose_task", "toggle_pause"}
+LINK_ACTIONS = {"view_run", "view_reason", "report_issue"}
+SECONDARY_ACTIONS = {"choose_task", "toggle_pause", "restore_result"}
 ICONS = {"start_full": FIF.PLAY, "continue": FIF.PLAY, "retry_step": FIF.SYNC, "start_task": FIF.SYNC,
-         "configure": FIF.SETTING}
+         "configure": FIF.SETTING, "view_result": FIF.DOCUMENT}
 
 
 def squash_amount(elapsed, start=0.0):
@@ -46,20 +58,43 @@ def squash_amount(elapsed, start=0.0):
     return math.exp(-SPRING_DECAY * t) * swing
 
 
+def _trim_overview_art(pixmap, pose, *, umbrella):
+    """按鞋底定位；撑伞图还要从可见伞尖开始量取可用高度。"""
+    alpha = pixmap.toImage().convertToFormat(QImage.Format.Format_Alpha8)
+    top = 0
+    if umbrella:
+        # WebP 空白处可能残留极淡的像素，保留伞尖的抗锯齿轮廓。
+        top = next((y for y in range(alpha.height()) if max(alpha.constScanLine(y)[:alpha.width()]) >= 8), 0)
+    left, right = 0, alpha.width()
+    if pose == Mascot.TYPING:
+        # 两张打字图的鞋都在这里；两侧的桌脚和椅轮可能比鞋底更低。
+        left, right = round(right * 0.44), round(right * 0.64)
+    for y in reversed(range(alpha.height())):
+        row = alpha.constScanLine(y)[left:right]
+        if sum(value >= 128 for value in row) >= 3:
+            if top or y + 1 < pixmap.height():
+                return pixmap.copy(0, top, pixmap.width(), y + 1 - top)
+            break
+    return pixmap
+
+
 class MascotWidget(QWidget):
     """Q 版小人。点一下会压扁再弹回，连点时从当前的形变继续。"""
     clicked = Signal()  # 左键完整地点了一下；总览用它数长夜彩蛋的连点
+    imageChanged = Signal()
 
     def __init__(self, parent=None, *, max_width=MASCOT_MAX_WIDTH, overview=False):
         super().__init__(parent)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._max_width = max_width
         self._overview = overview
+        self._bottom_margin = 0 if overview else 2
         self._pose = Mascot.FULL
         self._override = None
         self._evernight = False
         self._ratio = 0.0
         self._pixmap = QPixmap()
+        self._footX = 0.5
         self._squash = self._squash_start = 0.0
         self.animation = QVariantAnimation(self)
         self.animation.setStartValue(0.0)
@@ -84,29 +119,57 @@ class MascotWidget(QWidget):
         pose = self.pose()
         ratio = self.devicePixelRatioF() or 1.0
         self._ratio = ratio
-        pixmap = load_mascot(pose, MASCOT_HEIGHT, ratio, evernight=self._evernight, overview=self._overview)
-        if not pixmap.isNull() and pixmap.width() / ratio > self._max_width:
-            height = int(MASCOT_HEIGHT * self._max_width / (pixmap.width() / ratio))
-            pixmap = load_mascot(pose, height, ratio, evernight=self._evernight, overview=self._overview)
+        if self._overview:
+            pixmap = self._overviewPixmap(pose, ratio)
+        else:
+            height = MASCOT_HEIGHT
+            pixmap = load_mascot(pose, height, ratio, evernight=self._evernight)
+            if pixmap.width() / ratio > self._max_width:
+                height = int(height * self._max_width / (pixmap.width() / ratio))
+                pixmap = load_mascot(pose, height, ratio, evernight=self._evernight)
         self._pixmap = pixmap
-        # 压扁时变宽，弹起时变高，两侧和上方留出余量。
-        self.setFixedSize(self.imageSize().width() + 2 * self._sideRoom(),
-                          math.ceil(MASCOT_HEIGHT * (1 + SQUASH_HEIGHT * STRETCH)) + 2)
+        # 压扁时变宽，弹起时变高，所有姿势都保留完整的动画空间。
+        canvas_height = math.ceil(max(MASCOT_HEIGHT, self.imageSize().height()) * (1 + SQUASH_HEIGHT * STRETCH)) + 2
+        width = OVERVIEW_ART_WIDTH if self._overview else self.imageSize().width() + 2 * self._sideRoom()
+        self.setFixedSize(width, canvas_height)
         self.update()
+        self.imageChanged.emit()
+
+    def _overviewPixmap(self, pose, ratio):
+        source = QPixmap(mascot_path(pose, evernight=self._evernight, overview=True))
+        if source.isNull():
+            return source
+        source = _trim_overview_art(source, pose, umbrella=self._evernight and pose == Mascot.WAVE)
+        landmarks = EVERNIGHT_LANDMARKS if self._evernight and pose != Mascot.DIZZY else MARCH_LANDMARKS
+        crown, self._footX = landmarks.get(pose, (0, 0.5))
+        span = source.height() - 1 - crown
+        figure_height = SEATED_HEIGHT if pose == Mascot.TYPING else STANDING_HEIGHT
+        art_height = figure_height * source.height() / span
+        pixel_height = min(math.ceil(art_height * ratio), round(GREETING_MIN_HEIGHT * ratio))
+        pixmap = source.scaledToHeight(pixel_height, Qt.SmoothTransformation)
+        # 在当前屏幕缩放下再找一次鞋底，消除最后一行的半透明留白。
+        pixmap = _trim_overview_art(pixmap, pose, umbrella=False)
+        pixmap.setDevicePixelRatio(ratio)
+        return pixmap
 
     def _sideRoom(self):
         return math.ceil(self.imageSize().width() * SQUASH_WIDTH / 2) + 2
 
+    def _drawSize(self):
+        return self._pixmap.deviceIndependentSize()
+
     def imageSize(self):
-        if self._pixmap.isNull():
-            return QSize(0, 0)
-        ratio = self._pixmap.devicePixelRatio() or 1.0
-        return QSize(round(self._pixmap.width() / ratio), round(self._pixmap.height() / ratio))
+        size = self._drawSize()
+        return QSize(round(size.width()), round(size.height()))
 
     def imageRect(self):
         """没有形变时插画在控件里的位置。"""
         size = self.imageSize()
-        return QRect(QPoint(self._sideRoom(), self.height() - 2 - size.height()), size)
+        x = round(self._anchorX() - self._footX * size.width())
+        return QRect(QPoint(x, self.height() - self._bottom_margin - size.height()), size)
+
+    def _anchorX(self):
+        return self.width() - OVERVIEW_ANCHOR_RIGHT if self._overview else self.width() / 2
 
     def bounce(self):
         if not animations_enabled():
@@ -122,10 +185,15 @@ class MascotWidget(QWidget):
     def _scale(self):
         return 1 + SQUASH_WIDTH * self._squash, 1 - SQUASH_HEIGHT * self._squash
 
-    def showEvent(self, event):
-        super().showEvent(event)
-        if abs((self.devicePixelRatioF() or 1.0) - self._ratio) > 0.01:
+    def drawsAboveCard(self):
+        floor = self.y() + self.height() - self._bottom_margin
+        return self._drawSize().height() * self._scale()[1] > floor
+
+    def event(self, event):
+        if (event.type() in (QEvent.Type.Show, QEvent.Type.DevicePixelRatioChange)
+                and abs((self.devicePixelRatioF() or 1.0) - self._ratio) > 0.01):
             self._reload()
+        return super().event(event)
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
@@ -134,15 +202,23 @@ class MascotWidget(QWidget):
         super().mouseReleaseEvent(event)
 
     def paintEvent(self, event):
+        self.paintArtwork(QPainter(self))
+
+    def paintArtwork(self, painter):
         if self._pixmap.isNull():
             return
-        painter = QPainter(self)
         painter.setRenderHints(QPainter.RenderHint.SmoothPixmapTransform | QPainter.RenderHint.Antialiasing)
-        size = self.imageSize()
+        size = self._drawSize() if self._overview else self.imageSize()
         sx, sy = self._scale()
-        painter.translate(self.width() / 2, self.height() - 2)
+        # 立绘宽度和道具各异，所有姿势都从同一个落脚点起跳。
+        painter.translate(self._anchorX(), self.height() - self._bottom_margin)
+        if self._overview:
+            # 在 125%、150% 等缩放下，横幅底边可能落在半个物理像素上。
+            transform = painter.deviceTransform()
+            y = transform.dy()
+            painter.translate(0, (math.floor(y + 0.5) - y) / transform.m22())
         painter.scale(sx, sy)
-        painter.drawPixmap(QPointF(-size.width() / 2, -size.height()), self._pixmap)
+        painter.drawPixmap(QPointF(-size.width() * self._footX, -size.height()), self._pixmap)
 
 
 class LogoHint(QLabel):
@@ -256,7 +332,6 @@ class GreetingCard(QWidget):
         self._surface_cache = None
         self._buttons_key = None
         self._buttons = []
-        self._state = "ready"
         self._themeWanted = True  # 快照里记的：还没点过「界面主题」按钮
         self._themeUsed = False  # 本次运行点过；保存失败时也不再出现
 
@@ -287,7 +362,7 @@ class GreetingCard(QWidget):
         self.logoHint.animation.finished.connect(lambda: self.mascot.setOverride(None))
 
         self.vBox = QVBoxLayout(self)
-        self.vBox.setContentsMargins(28, 20, 28, 20)
+        self.vBox.setContentsMargins(28, 20, OVERVIEW_ART_WIDTH, 20)
         self.vBox.setSpacing(0)
         self.topRow = QHBoxLayout()
         self.topRow.setContentsMargins(0, 0, 0, 0)
@@ -304,7 +379,8 @@ class GreetingCard(QWidget):
         self.vBox.addSpacing(16)
         self.vBox.addWidget(self.buttonBox, 0, Qt.AlignmentFlag.AlignLeft)
         self.vBox.addStretch(1)
-        self.setMinimumHeight(188)
+        self.setMinimumHeight(GREETING_MIN_HEIGHT)
+        self.mascot.imageChanged.connect(self._placeMascot)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(lambda pos: self.menuRequested.emit(self.mapToGlobal(pos)))
 
@@ -319,7 +395,6 @@ class GreetingCard(QWidget):
         else:
             state, badge, title, description = greeting.state, greeting.badge, greeting.title, greeting.description
             pose, buttons, phase = greeting.mascot, greeting.buttons, greeting.phase
-        self._state = state
         surface = QColor(0, 0, 0, 72) if (isDarkTheme() or evernight) else QColor(255, 255, 255, 235)
         self.pill.setPill(badge, GREETING_TONES.get(state, "neutral"), evernight=evernight, surface=surface)
         self.titleLabel.setFullText(title)
@@ -336,7 +411,6 @@ class GreetingCard(QWidget):
             pose = Mascot.FULL
         self.mascot.setPose(pose, evernight=evernight)
         self._setBackground(background)
-        self._relayout()
         self.update()
 
     def _setBackground(self, path):
@@ -349,6 +423,8 @@ class GreetingCard(QWidget):
 
     @staticmethod
     def _category(action, has_button):
+        if action == "return_home":
+            return "home"
         if action in LINK_ACTIONS:
             return "link" if has_button else "secondary"
         if action == "stop":
@@ -365,22 +441,30 @@ class GreetingCard(QWidget):
                     widget.refreshStyle()
             return
         self._buttons_key = key
+        focus_index = next((index for index, widget in enumerate(self._buttons) if widget.hasFocus()), None)
+        if focus_index is not None:
+            # 隐藏焦点按钮会让 Qt 逐个聚焦后面的卡片，滚动区域也会跟着向下跳。
+            self._buttons[focus_index].clearFocus()
         for widget in self._buttons:
             self.buttonLayout.removeWidget(widget)
             widget.hide()
             widget.deleteLater()
         self._buttons = []
-        has_button = any(button.id not in LINK_ACTIONS for button in buttons)
-        order = {"primary": 0, "danger": 0, "secondary": 1, "link": 2}
+        has_button = any(button.id not in LINK_ACTIONS and button.id != "return_home" for button in buttons)
+        order = {"primary": 0, "danger": 0, "secondary": 1, "home": 2, "link": 3}
         for button in sorted(buttons, key=lambda b: order[self._category(b.id, has_button)]):
             widget = self._makeButton(button, self._category(button.id, has_button))
             widget.clicked.connect(lambda _=False, b=button, w=widget: self.actionTriggered.emit(b, w))
             self.buttonLayout.addWidget(widget)
             self._buttons.append(widget)
         self.buttonBox.setVisible(bool(self._buttons))
+        if focus_index is not None and self._buttons:
+            self._buttons[min(focus_index, len(self._buttons) - 1)].setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _makeButton(self, button, category):
         parent = self.buttonBox
+        if button.id in ("return_home", "restore_result"):
+            return PushButton(FIF.LEFT_ARROW, button.text, parent)
         if category == "link":
             widget = LinkButton(button.text + " ›", parent, size=14)
             widget.setEvernight(self._evernight)
@@ -397,8 +481,8 @@ class GreetingCard(QWidget):
             return PushButton(button.text, parent)
         if category == "danger":
             light, dark = tinted_button_qss(self._evernight)
-            color = QColor("#ba3032" if self._evernight else "#c93a76")
-            dark_color = QColor("#e0656d" if self._evernight else "#f5a3c7")
+            color = QColor(EVERNIGHT_RED if self._evernight else LIGHT.accent_ink)
+            dark_color = QColor(EVERNIGHT_RED if self._evernight else DARK.accent_ink)
             widget = PushButton(FIF.CLOSE.colored(color, dark_color), button.text, parent)
             setCustomStyleSheet(widget, light, dark)
             return widget
@@ -435,9 +519,9 @@ class GreetingCard(QWidget):
             self.mascot.setOverride(Mascot.DIZZY)
         self.logoHint.play(source)
 
-    def dismissLogoHint(self):
+    def dismissLogoHint(self, *, keep_dizzy=False):
         self.logoHint.dismiss()
-        self.mascot.setOverride(None)
+        self.mascot.setOverride(Mascot.DIZZY if keep_dizzy else None)
 
     # ---------- 布局与绘制 ----------
     def _hintRight(self):
@@ -446,24 +530,12 @@ class GreetingCard(QWidget):
             return self.mascot.x() + self.mascot.imageRect().x() - 4
         return None
 
-    def _mascotCenter(self):
-        if not self.mascot.isHidden():
-            return self.mascot.x() + self.mascot.width() / 2
-        return self.width() - 150
-
-    def _relayout(self):
-        if not self.mascot.isHidden():
-            image = self.mascot.imageRect()
-            self.mascot.move(self.width() - 32 - image.width() - image.x(), self.height() - self.mascot.height())
-            right = image.width() + 56
-        else:
-            right = 28
-        if self.vBox.contentsMargins().right() != right:
-            self.vBox.setContentsMargins(28, 20, right, 20)
+    def _placeMascot(self):
+        self.mascot.move(self.width() - self.mascot.width(), self.height() - self.mascot.height())
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self._relayout()
+        self._placeMascot()
 
     def _mode(self):
         if self._evernight:
@@ -480,12 +552,12 @@ class GreetingCard(QWidget):
         if self._cover[0] != size:
             image = self._background.scaled(size, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
                                             Qt.TransformationMode.SmoothTransformation)
-            x = max(0, (image.width() - size.width()) // 2)
+            x = image.width() - size.width()
             y = max(0, (image.height() - size.height()) // 2)
             self._cover = (QSize(size), image.copy(x, y, size.width(), size.height()))
         return self._cover[1]
 
-    def _paintSurface(self, painter, mode, mascot_center):
+    def _paintSurface(self, painter, mode):
         rect = QRectF(self.rect())
         if not self._background.isNull():
             painter.drawImage(rect.topLeft(), self._coverImage())
@@ -497,14 +569,14 @@ class GreetingCard(QWidget):
             painter.fillRect(rect, veil)
             return
         paint_background(painter, rect, mode)
-        paint_star_track(painter, rect, mode, mascot_center, fade_from=min(rect.width() * 0.46, 520))
+        paint_star_track(painter, rect, mode, rect.right() - OVERVIEW_ANCHOR_RIGHT,
+                         fade_from=min(rect.width() * 0.46, 520), track_height=GREETING_MIN_HEIGHT)
 
     def _surfaceImage(self):
         size = self.size()
         ratio = self.devicePixelRatioF() or 1.0
         mode = self._mode()
-        mascot_center = self._mascotCenter() if self._background.isNull() else None
-        key = (size, ratio, mode, self._background.cacheKey(), mascot_center)
+        key = (size, ratio, mode, self._background.cacheKey())
         if self._surface_cache is not None and self._surface_cache[0] == key:
             return self._surface_cache[1]
 
@@ -515,7 +587,7 @@ class GreetingCard(QWidget):
         painter = QPainter(image)
         painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         painter.setClipPath(self._clipPath())
-        self._paintSurface(painter, mode, mascot_center)
+        self._paintSurface(painter, mode)
         painter.end()
         self._surface_cache = (key, image)
         return image

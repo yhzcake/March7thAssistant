@@ -19,6 +19,7 @@ from app.common.scroll_dialog import (SplitFadeDialogMixin, available_host_size,
 from module.config import cfg
 from module.search.setting_text import technique_labels
 from module.localization import tr, get_raw_instance_names, get_instance_names, instance_display_to_raw
+from module.instance_limits import ECHO
 import datetime
 import json
 import time
@@ -198,7 +199,7 @@ class MessageBoxSupport(MessageBoxImage):
         self.imageLabel.setScaledContents(False)
         # 先排好完整的文字和小人，图片只使用剩余高度，避免触发文字滚动。
         self.vBoxLayout.removeWidget(self.imageLabel)
-        add_mascot(self, Mascot.LATER)
+        add_mascot(self, Mascot.LATER, style_button=not is_evernight())
         self._supportHeader = self.vBoxLayout.itemAt(0).layout()
         self.vBoxLayout.insertWidget(1, self.imageLabel, 0, Qt.AlignmentFlag.AlignCenter)
         self.vBoxLayout.setSizeConstraint(QVBoxLayout.SizeConstraint.SetNoConstraint)
@@ -791,7 +792,8 @@ class MessageBoxInstance(MessageBox):
         font.setPointSize(11)
 
         # Load localized instance names (keys are raw Chinese, values' descriptions are localized)
-        self.template = get_instance_names()
+        # 历战余响在「任务 › 历战余响」单独选，这里不再列出。
+        self.template = {type: names for type, names in get_instance_names().items() if type != tr(ECHO)}
 
         self.comboBox_dict = {}
         for type, names in self.template.items():
@@ -827,6 +829,9 @@ class MessageBoxInstance(MessageBox):
         self.titleLabelInfo = QLabel(tr("说明：清体力是根据选择的副本类型来判断，副本名称也会用于双倍活动"), parent)
         self.titleLabelInfo.setFont(font)
         self.textLayout.addWidget(self.titleLabelInfo, 0, Qt.AlignmentFlag.AlignTop)
+        self.echoHintLabel = QLabel(tr("历战余响在「任务 › 历战余响」里选"), parent)
+        self.echoHintLabel.setFont(font)
+        self.textLayout.addWidget(self.echoHintLabel, 0, Qt.AlignmentFlag.AlignTop)
 
     def validate_inputs(self):
         """验证所有输入是否匹配可选项"""

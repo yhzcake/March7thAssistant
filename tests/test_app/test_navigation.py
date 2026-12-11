@@ -6,7 +6,7 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QApplication
 from qfluentwidgets import Theme, qconfig, setTheme, setThemeColor
 
-from app.common.design_tokens import DARK, LIGHT, MARCH7TH_PINK
+from app.common.design_tokens import DARK, LIGHT
 
 from app.navigation import _CardHighlight, navigate
 
@@ -21,7 +21,7 @@ def host(window, qtbot):
     window.switchTo(window.helpInterface)
     old = qconfig.theme
     accent = qconfig.get(qconfig.themeColor)
-    setThemeColor(MARCH7TH_PINK, save=False)
+    setThemeColor(LIGHT.deep_pink, save=False)
     setTheme(Theme.LIGHT, save=False)
     yield window
     setThemeColor(accent, save=False)
@@ -51,10 +51,10 @@ def test_plain_card_and_expiring_outline(host, qtbot, tmp_path):
     highlight.animation.pause()
     highlight.animation.setCurrentTime(780)
     sample = QPoint(card.card.width() // 2, 1)
-    assert card.card.grab().toImage().pixelColor(sample).name() == LIGHT.brand_pink
+    assert card.card.grab().toImage().pixelColor(sample).name() == LIGHT.deep_pink
     assert host.stackedWidget.grab().save(str(tmp_path / '高亮截图.png'))
     setTheme(Theme.DARK, save=False)
-    assert card.card.grab().toImage().pixelColor(sample).name() == DARK.brand_pink
+    assert card.card.grab().toImage().pixelColor(sample).name() == DARK.deep_pink
     highlight.hide()
     plain = card.card.grab().toImage()
     highlight.show()
@@ -139,6 +139,9 @@ def test_new_window_protocol_for_all_targets(monkeypatch):
         elif page.kind == "task":
             assert navigate(window, "task:" + page.id)
             window.taskInterface.showTask.assert_called_with(page.id)
+        elif page.kind == "special":
+            assert navigate(window, "special:" + page.id)
+            window.specialInterface.showTask.assert_called_with(page.id)
     for key, (_, attr, _) in TOP_PAGES.items():
         assert navigate(window, "page:" + key)
         window.switchTo.assert_called_with(getattr(window, attr))
@@ -192,6 +195,9 @@ def test_every_settings_link_respects_visibility_and_highlights(host, qtbot):
             elif item.page in host.settingInterface.pages:
                 page = host.settingInterface.pages[item.page]
                 target = page.target(item)
+            elif item.page in host.specialInterface.pages:
+                page = host.specialInterface.pages[item.page]
+                target = host.specialInterface._target(page, item)
             else:
                 page = host.taskInterface.pages[item.page]
                 target = host.taskInterface._target(page, item)

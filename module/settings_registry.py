@@ -30,24 +30,29 @@ class Setting:
 
     role: str = 'card'
     doc: str = ''
+    # 只管字典配置里的这一项（例如 instance_names 里的历战余响），这个键的其余部分仍归它的主设置。
+    subkey: str = ''
 
     @property
     def id(self):
+        if self.subkey:
+            return f'{self.keys[0]}.{self.subkey}'
         return self.keys[0] if self.keys else (self.link_id or self.widget)
 
     @property
     def destination(self):
         page = PAGE_BY_ID[self.page]
         group = GROUP_BY_ID[self.page, self.section]
-        prefix = {'setting': '设置', 'task': '任务'}.get(page.kind)
+        prefix = {'setting': '设置', 'task': '任务', 'special': '专项任务'}.get(page.kind)
         return ' › '.join(filter(None, (prefix, page.name, group.title)))
 
     @property
     def link(self):
         if self.page == 'run':
             return 'run:schedule'
-        if PAGE_BY_ID[self.page].kind == 'task':
-            return f'task:{self.page}#{self.id}'
+        kind = PAGE_BY_ID[self.page].kind
+        if kind in ('task', 'special'):
+            return f'{kind}:{self.page}#{self.id}'
         return f'setting:{self.id}'
 
     def key_scope(self, key: str) -> Scope:
@@ -104,6 +109,8 @@ SETTINGS = (
     _plan('buildTargetUseUserInstanceWhenOnlyErosionAndOrnamentCard', '仅识别到侵蚀隧洞/饰品提取时使用自定义副本', 'power', 'instances',
         ('build_target_use_user_instance_when_only_erosion_and_ornament',)),
     _plan('', '启用历战余响', 'echo', 'header', ('echo_of_war_enable',), role='header', doc='doc:Reference#历战余响'),
+    _plan('echoInstanceCard', '历战余响副本', 'echo', 'instance', ('instance_names',), subkey='历战余响',
+        keywords=('周本', '副本名称'), doc='doc:Reference#历战余响'),
     _plan('echoStartDayCard', '周几开始执行历战余响', 'echo', 'schedule', ('echo_of_war_start_day_of_week',)),
     _plan('', '上次完成历战余响的时间', 'echo', 'header', ('echo_of_war_timestamp',),
         scope=Scope.STATE, role='state'),
@@ -155,6 +162,8 @@ SETTINGS = (
     _plan('currencywarsRankDifficultyCard', '职级难度', 'currencywars', 'strategy', ('currencywars_rank_difficulty',)),
     _plan('', '请更新货币战争策略', 'currencywars', 'header', role='header', link_id='currencywarsStrategyCard'),
     _plan('currencywarsStrategySelectCard', '货币战争策略', 'currencywars', 'strategy', ('currencywars_strategy',)),
+    _plan('currencywarsInmatchGuideCard', '启用局内自动推荐攻略阵容', 'currencywars', 'strategy',
+        ('currencywars_inmatch_guide',)),
     _plan('currencywarsInvestmentPriorityCard', '投资选项优先级', 'currencywars', 'strategy',
         ('currencywars_investment_priority',)),
     _plan('currencywarsUnfinishedMatchCard', '未完成对局', 'currencywars', 'strategy', ('currencywars_unfinished_match',)),
@@ -223,6 +232,21 @@ SETTINGS = (
         ('apocalyptic_level', 'apocalyptic_stellar_enable', 'apocalyptic_team1',
          'apocalyptic_team2', 'apocalyptic_team3',)),
 
+    # 专项任务
+    _plan('', '已领完', 'kitchen', 'header', ('kitchen_done_at',), scope=Scope.STATE, role='state'),
+    _plan('', '已领完', 'unknowable', 'header', ('unknowable_done_at',), scope=Scope.STATE, role='state'),
+    _plan('unknowableModeCard', '玩法', 'unknowable', 'mode', ('unknowable_mode',)),
+    _plan('unknowableTendencyCard', '演算倾向', 'unknowable', 'mode', ('unknowable_tendency',)),
+    _plan('unknowableTeamNumberCard', '预设队伍', 'unknowable', 'mode', ('unknowable_team_number',)),
+    _plan('unknowableWorkbenchCard', '使用造物调试台', 'unknowable', 'mode', ('unknowable_workbench',)),
+    _plan('unknowableRewriteLimitCard', '本次最多覆写几次', 'unknowable', 'mode', ('unknowable_rewrite_limit',)),
+    _plan('unknowableDifficultyCard', '难题等级', 'unknowable', 'fractal', ('unknowable_difficulty',)),
+    _plan('unknowableCountCard', '目标通关次数', 'unknowable', 'fractal', ('unknowable_count',)),
+    _plan('unknowableFourthPlaneCard', '挑战第四位面', 'unknowable', 'fractal', ('unknowable_fourth_plane',)),
+    _plan('unknowableRetryDefeatCard', '战败后继续下一轮', 'unknowable', 'fractal', ('unknowable_retry_defeat',)),
+    _plan('unknowableTimeLimitCard', '单局时限', 'unknowable', 'recovery', ('unknowable_time_limit',)),
+    _plan('unknowableMaxRestartsCard', '异常重开上限', 'unknowable', 'recovery', ('unknowable_max_restarts',)),
+
     # 程序
     _global('setupWizardCard', '首次配置向导', 'advanced', 'general', link_id='setup_wizard'),
     _global('logLevelCard', '日志等级', 'advanced', 'general', ('log_level',), doc='doc:Reference#高级'),
@@ -274,8 +298,12 @@ SETTINGS = (
         ('browser_headless_restart_on_not_logged_in',)),
     _global('cloudGameMaxQueueTimeCard', '最大排队等待时间（分钟）', 'run_mode', 'cloud',
         ('cloud_game_max_queue_time',)),
+    _global('cloudGameUseMobileDataCard', '允许使用移动数据', 'run_mode', 'cloud', ('cloud_game_use_mobile_data',),
+        keywords=('流量', '移动网络', 'Wi-Fi')),
     _global('cloudGameLoginTimeoutCard', '登录超时时间（分钟）', 'run_mode', 'cloud', ('cloud_game_login_timeout',)),
     _global('adbDeviceCard', 'Android 设备', 'run_mode', 'adb'),
+    _global('adbGameClientCard', '游戏客户端', 'run_mode', 'adb', ('adb_game_client',),
+        keywords=('云·星穹铁道', '云游戏', '官服', 'B 服', '国际服')),
     _global('adbEnvironmentCard', '环境检查', 'run_mode', 'adb'),
     _global('adbStatusCard', '运行状态', 'run_mode', 'adb'),
     _global('adbAdvancedCard', '高级设置', 'run_mode', 'adb'),
@@ -336,13 +364,45 @@ SETTINGS = (
         secret_keys=('github_token',)),
     _global('mirrorchyanCdkCard', 'Mirror 酱 CDK', 'update', 'source', ('mirrorchyan_cdk',),
         secret_keys=('mirrorchyan_cdk',)),
-    _global('languageCard', '界面语言 / 界面語言 / 日本語 / 인터페이스 언어 / UI Language', 'appearance', 'appearance', ('ui_language',)),
+    _global('languageCard', '界面语言 / 界面語言 / 表示言語 / 인터페이스 언어 / UI Language', 'appearance', 'appearance', ('ui_language',)),
     _global('telemetryCard', '匿名使用数据收集', 'advanced', 'privacy', ('telemetry_enable',)),
 )
 
 _BY_ID = {setting.id: setting for setting in SETTINGS}
-_BY_KEY = {key: setting for setting in SETTINGS for key in setting.keys}
+_BY_KEY = {key: setting for setting in SETTINGS if not setting.subkey for key in setting.keys}
+_PARTS = {key: {s.subkey: s for s in SETTINGS if s.subkey and s.keys[0] == key}
+          for key in {s.keys[0] for s in SETTINGS if s.subkey}}
 
 
 def find_setting(key: str) -> Setting | None:
     return _BY_ID.get(key) or _BY_KEY.get(key)
+
+
+def find_part(key: str, subkey) -> Setting | None:
+    """字典配置里单独登记的一项；没有单独登记的项由这个键的主设置管理。"""
+    return _PARTS.get(key, {}).get(subkey)
+
+
+def part_value(item: Setting, key: str, value):
+    """设置卡管理的那部分值：单项设置只看自己那一项，主设置不含已单独登记的项。"""
+    if item.subkey:
+        return value.get(item.subkey) if isinstance(value, dict) else None
+    parts = _PARTS.get(key)
+    if parts and isinstance(value, dict):
+        return {k: v for k, v in value.items() if k not in parts}
+    return value
+
+
+def merge_part(item: Setting, key: str, current, value):
+    """把 value 里这个设置管理的部分写进 current，其余部分保持 current 原样。"""
+    if item.subkey:
+        merged = dict(current) if isinstance(current, dict) else {}
+        if isinstance(value, dict) and item.subkey in value:
+            merged[item.subkey] = value[item.subkey]
+        else:
+            merged.pop(item.subkey, None)
+        return merged
+    parts = _PARTS.get(key)
+    if parts and isinstance(value, dict) and isinstance(current, dict):
+        return {**value, **{k: v for k, v in current.items() if k in parts}}
+    return value

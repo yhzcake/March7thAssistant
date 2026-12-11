@@ -171,6 +171,27 @@ def switch_language(qtbot, window, language):
     assert localization.get_current_language() == language
 
 
+def test_language_title_fits_narrow_appearance_page(window, qtbot):
+    settings = window.settingInterface
+    window.stackedWidget.setAnimationEnabled(False)
+    window.switchTo(settings)
+    settings.showCategory('appearance')
+    page = settings.pages['appearance']
+    card = settings.languageCard
+    title = card.titleLabel
+    full_title = title.text()
+
+    page.setFixedWidth(460)
+    qtbot.waitUntil(lambda: page.view.width() == page.viewport().width())
+    assert title.width() < title.fontMetrics().horizontalAdvance(full_title)
+    assert title.toolTip() == full_title
+    assert card.rect().contains(card.comboBox.geometry())
+
+    page.setFixedWidth(1000)
+    qtbot.waitUntil(lambda: title.width() >= title.fontMetrics().horizontalAdvance(full_title))
+    assert title.text() == full_title and not title.toolTip()
+
+
 def test_github_token_is_the_last_update_source_card_and_edits_as_password(window, monkeypatch):
     from app.card.messagebox_custom import MessageBoxEdit
     from module.config import cfg
@@ -220,6 +241,9 @@ def test_actual_language_combo_keeps_settings_tab_scroll_and_expansion(window, q
             old.languageCard.comboBox.setCurrentIndex(old.languageCard.comboBox.findData(code))
             qtbot.waitUntil(lambda: window.settingInterface is not old, timeout=15000)
             qtbot.wait(10)
+            language = window.settingInterface.languageCard
+            assert language.titleLabel.text().split(' / ')[2] == '表示言語'
+            assert language.comboBox.itemText(language.comboBox.findData('ja_JP')) == '日本語'
             assert window.stackedWidget.currentWidget() is window.settingInterface
             assert window.settingInterface.currentCategory() == 'game'
             assert window.settingInterface.pages["game"].verticalScrollBar().value() == 80
@@ -385,7 +409,7 @@ def test_failed_state_restore_does_not_remove_old_settings(window, qtbot, monkey
     qtbot.waitUntil(lambda: warning.called, timeout=15000)
     assert window.settingInterface is old
     assert window.stackedWidget.currentWidget() is old
-    assert window.stackedWidget.count() == 9
+    assert window.stackedWidget.count() == 10
     assert localization.get_current_language() == 'zh_CN'
     assert QApplication.overrideCursor() is None
 
@@ -428,7 +452,7 @@ def test_failed_combo_change_restores_saved_preference_and_retries(
         QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         assert window.settingInterface is old
         assert window.stackedWidget.currentWidget() is old
-        assert window.stackedWidget.count() == 9
+        assert window.stackedWidget.count() == 10
         assert len(window.findChildren(module.SettingInterface)) == 1
         assert localization.get_current_language() == 'zh_CN'
         assert cfg.ui_language_now == 'zh_CN'
@@ -501,7 +525,7 @@ def test_config_reload_failure_disposes_unused_settings(window, monkeypatch, fai
         QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         assert window.settingInterface is old
         assert window.stackedWidget.currentWidget() is old
-        assert window.stackedWidget.count() == 9
+        assert window.stackedWidget.count() == 10
         assert len(window.findChildren(module.SettingInterface)) == 1
     assert warning.call_count == 2
 

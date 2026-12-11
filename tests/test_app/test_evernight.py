@@ -13,6 +13,7 @@ from app.common.evernight import EVEY_ANIMATION, EvernightEasterEgg
 from app.common.mascot import Mascot, load_mascot
 from app.common.theme_assets import application_icon_path
 from app.common.accent import EVERNIGHT_RED, MARCH7TH_PINK
+from app.common.design_tokens import LIGHT
 from app.common.window_icon import set_application_icon
 from app.components.evey_animation import EveyAnimation
 from module.config import cfg
@@ -186,7 +187,7 @@ def test_real_button_changes_all_branding_and_restores_without_starting_tasks(wi
         animation.timeline.setCurrentTime(moment)
         assert page.greeting._mode() == 'dark'
         assert window.windowTitle() == 'March7th Assistant'
-        assert mascot.pose() == original_pose
+        assert mascot.pose() == Mascot.DIZZY
         assert window.windowIcon().pixmap(32, 32).toImage() == dark_march_icon
         assert window.titleBar.iconLabel.pixmap().toImage() == dark_march_titlebar
         assert all(art.isHidden() for art in (
@@ -239,10 +240,10 @@ def test_real_button_changes_all_branding_and_restores_without_starting_tasks(wi
     combo = window.settingInterface.themeCard.comboBox
     combo.setCurrentIndex(combo.findData('light'))
     assert not isDarkTheme()
-    assert qconfig.get(qconfig.themeColor).name() == MARCH7TH_PINK
+    assert qconfig.get(qconfig.themeColor).name() == LIGHT.deep_pink
     window.switchTo(window.helpInterface)
     qtbot.wait(20)
-    assert link_colors(window.helpInterface.currentPage()) == {LIGHT.deep_pink}
+    assert link_colors(window.helpInterface.currentPage()) == {LIGHT.accent_ink}
     window.switchTo(current_page)
     assert accounts.runAllButton.property("lightCustomQss") == normal_style
     assert overlay.panel.styleSheet() == original_overlay_style
@@ -325,6 +326,7 @@ def test_tenth_logo_click_saves_unlock_and_theme(
         assert window.windowTitle() == 'Evernight Assistant'
     combo.setCurrentIndex(combo.findData(cancel_theme))
     assert window._evey_animation is None
+    assert window.homeInterface.greeting.mascot.pose() != Mascot.DIZZY
     assert window.homeInterface.greeting.crossfade.isHidden()
     assert window.homeInterface.greeting.crossfade._previous is None
     assert window.windowTitle() == 'March7th Assistant'
@@ -397,7 +399,7 @@ def test_unlocked_theme_survives_settings_reload_and_restart(window, qtbot, monk
     assert restarted._evernight.unlocked
     if last_theme != 'evernight':
         assert restarted.windowTitle() == 'March7th Assistant'
-        assert qconfig.get(qconfig.themeColor).name() == MARCH7TH_PINK
+        assert qconfig.get(qconfig.themeColor).name() == (MARCH7TH_PINK if isDarkTheme() else LIGHT.deep_pink)
         assert evernight_artwork.cache_info().currsize == 0
         combo.setCurrentIndex(combo.findData('evernight'))
         assert cfg._read_file_config()['ui_theme'] == 'evernight'
@@ -779,8 +781,10 @@ def test_mascot_unlocks_after_ten_and_five_more_then_stays_quiet(window, qtbot, 
     assert combo.currentData() == 'evernight'
     animation = window._evey_animation
     assert animation is not None
+    assert mascot.pose() == Mascot.DIZZY
     animation.timeline.setCurrentTime(animation.DURATION_MS // 2)
     assert greeting._mode() == 'evernight' and greeting.themeButton.isVisible()
+    assert mascot.pose() == original_pose and mascot._evernight
 
     # 解锁以后再连点：小人照样弹，但不出提示、不换眼花，也不改用户选的主题。
     combo.setCurrentIndex(combo.findData('light'))
